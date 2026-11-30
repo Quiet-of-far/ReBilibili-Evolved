@@ -54,7 +54,7 @@
           ref="popup"
           :container="$refs.popupContainer"
           :item="item"
-          @hook:mounted="popupShown && refreshPopup(true)"
+          @hook:mounted="popupMounted"
         ></component>
       </div>
     </div>
@@ -64,11 +64,13 @@
 
 <script lang="ts">
 import { addComponentListener, removeComponentListener } from '@/core/settings'
+import { beginPerformanceSample, finishPerformanceSample } from '../../../performance-diagnostics'
 import CustomNavbarLink from './CustomNavbarLink.vue'
 import { CustomNavbarItem } from './custom-navbar-item'
 
 /** 保证同一时间只有一个弹窗 */
 let hideShownPopup: (() => void) | null = null
+const measuredItems = new Set(['messages', 'feeds', 'watchlater', 'favorites'])
 
 const isOpenInNewTab = (item: CustomNavbarItem) => {
   const { name } = item
@@ -95,6 +97,8 @@ export default Vue.extend({
       inputWithin: false,
       popupShown: false,
       popupTimer: null as any,
+      hoverStartedAt: undefined as number | undefined,
+      popupStartedAt: undefined as number | undefined,
     }
   },
   mounted() {
@@ -113,6 +117,7 @@ export default Vue.extend({
   beforeDestroy() {
     this.cancelListeners?.()
     this.setPopupShown(false)
+    this.item.destroyPopper()
   },
   methods: {
     /** 划入停留片刻才展开(避免从浏览器标签栏往页面里划时被带出来), 划出留出鼠标划到弹窗的时间 */
@@ -121,6 +126,8 @@ export default Vue.extend({
       if (shown && (this.item.disabled || this.popupShown)) {
         return
       }
+      this.hoverStartedAt =
+        shown && measuredItems.has(this.item.name) ? beginPerformanceSample() : undefined
       this.popupTimer = setTimeout(() => this.setPopupShown(shown), 200)
     },
     setPopupShown(shown: boolean) {
@@ -128,14 +135,40 @@ export default Vue.extend({
       if (shown) {
         // 内容是懒加载的, 到要展开时才挂载, 免得只是路过就发请求
         const { item } = this as { item: CustomNavbarItem }
+        if (this.hoverStartedAt !== undefined) {
+          finishPerformanceSample(`navbar.${item.name}.hover_wait`, this.hoverStartedAt)
+          this.popupStartedAt = beginPerformanceSample()
+        }
         item.requestedPopup = true
         hideShownPopup?.()
         hideShownPopup = () => this.setPopupShown(false)
         this.refreshPopup()
+        if (this.$refs.popup) {
+          this.measurePopupReady('reopen')
+        }
       } else if (this.popupShown) {
         hideShownPopup = null
+        this.popupStartedAt = undefined
+        this.item.setPopperTracking(false)
       }
       this.popupShown = shown
+    },
+    popupMounted() {
+      if (this.popupShown) {
+        this.refreshPopup(true)
+        this.measurePopupReady('first')
+      }
+    },
+    measurePopupReady(open: 'first' | 'reopen') {
+      const start = this.popupStartedAt
+      if (start !== undefined) {
+        this.$nextTick(() => {
+          if (this.popupShown && this.popupStartedAt === start) {
+            finishPerformanceSample(`navbar.${this.item.name}.popup_ready.${open}`, start)
+            this.popupStartedAt = undefined
+          }
+        })
+      }
     },
     /** `initialPopup` 为首次挂载: 此时内容会自己加载数据, 不刷新 */
     refreshPopup(initialPopup = false) {
@@ -143,6 +176,7 @@ export default Vue.extend({
       if (!popup) {
         return
       }
+      this.item.setPopperTracking(true)
       const { refreshOnPopup } = CustomNavbarItem.navbarOptions
       if (!initialPopup && refreshOnPopup && typeof popup.popupRefresh === 'function') {
         popup.popupRefresh()
@@ -281,16 +315,17 @@ export default Vue.extend({
 
   &:not(.disabled) .popup-container {
     position: absolute;
-    top: calc(100% - 8px);
+    top: 100%;
     left: 50%;
     pointer-events: none;
-    transition: all 0.2s ease-out;
+    transform: translateY(-8px);
+    transition: transform 0.2s ease-out;
   }
 
   // 展开只认 .popup-shown: 用 :hover 时鼠标从浏览器标签栏划进页面会顺带带出面板; :has 保证内容挂载前不展开
   &:not(.disabled).popup-shown .popup-container:has(> .popup > *),
   &:not(.disabled).input-within .popup-container {
-    top: 100%;
+    transform: none;
     > .popup {
       pointer-events: initial;
       opacity: 1;

@@ -33,7 +33,6 @@ export const groupVideoFeeds = (cards: VideoCard[]) => {
         cardToCooperationItem(firstCard),
         ...restCards.map(cardToCooperationItem),
       ]
-      console.log([...firstCard.cooperation])
       return firstCard
     })
     .sort(descendingStringSort(it => it.id))
@@ -108,9 +107,11 @@ export const getVideoFeeds = withContentFilter(
     }
     const dataCards = json.data.items as any[]
     if (type === 'video') {
+      const watchlaterIds = new Set(watchlaterList)
       return groupVideoFeeds(
         dataCards.map((card: any): VideoCard => {
           const archive = lodash.get(card, 'modules.module_dynamic.major.archive')
+          const duration = parseDuration(archive.duration_text)
           const author = lodash.get(card, 'modules.module_author')
           const dynamic = lodash.get(card, 'modules.module_dynamic.desc.text', '')
           const stat = lodash.get(card, 'modules.module_stat')
@@ -140,11 +141,11 @@ export const getVideoFeeds = withContentFilter(
             topics,
             dynamic,
             like: formatCount(stat.like.count),
-            duration: parseDuration(archive.duration_text),
-            durationText: formatDuration(parseDuration(archive.duration_text)),
+            duration,
+            durationText: formatDuration(duration),
             playCount: formatCount(parseCount(archive.stat.play)),
             danmakuCount: formatCount(parseCount(archive.stat.danmaku)),
-            watchlater: watchlaterList.includes(archive.aid),
+            watchlater: watchlaterIds.has(archive.aid),
           }
         }),
       )

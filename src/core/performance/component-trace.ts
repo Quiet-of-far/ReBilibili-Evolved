@@ -1,25 +1,14 @@
-import { ComponentMetadata } from '@/components/component'
+import type { ComponentMetadata } from '@/components/component'
 
 export const componentLoadTime = new Map<ComponentMetadata, number>()
 export const componentResolveTime = new Map<ComponentMetadata, number>()
-export const componentLoadTrace = async (component: ComponentMetadata) => {
-  const { getGeneralSettings } = await import('../settings')
-  if (!getGeneralSettings().devMode) {
-    return
-  }
-  const originalEntry = component.entry
-  component.entry = async context => {
-    const { metadata: c } = context
-    const start = performance.now()
-    // originalEntry(componentSettings, c)
-    let promise = originalEntry(context)
-    const end = performance.now()
-    if (promise instanceof Promise) {
-      promise = await promise
-    }
-    const resolve = performance.now()
-    componentLoadTime.set(c, end - start)
-    componentResolveTime.set(c, resolve - start)
-    return promise
-  }
+export const componentLoadTrace = async (context: Parameters<ComponentMetadata['entry']>[0]) => {
+  const { metadata } = context
+  const start = performance.now()
+  const entry = metadata.entry(context)
+  const end = performance.now()
+  const result = entry instanceof Promise ? await entry : entry
+  componentLoadTime.set(metadata, end - start)
+  componentResolveTime.set(metadata, performance.now() - start)
+  return result
 }

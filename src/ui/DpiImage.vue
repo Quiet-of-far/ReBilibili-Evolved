@@ -47,6 +47,7 @@ export default Vue.extend({
       srcset: null,
       actualSrc: EmptyImageUrl,
       isPlaceholderActive: false,
+      observer: null as IntersectionObserver | null,
     }
   },
   computed: {
@@ -84,17 +85,22 @@ export default Vue.extend({
       rootMargin: scrollParent ? '100%' : '200px',
       ...this.intersection,
     }
-    const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          this.calcSrc()
-          observer.disconnect()
-        }
-      })
+    this.observer = new IntersectionObserver(entries => {
+      if (this.observer && entries.some(entry => entry.isIntersecting)) {
+        this.calcSrc()
+        this.stopObserving()
+      }
     }, options)
-    observer.observe(this.$el)
+    this.observer.observe(this.$el)
+  },
+  beforeDestroy() {
+    this.stopObserving()
   },
   methods: {
+    stopObserving() {
+      this.observer?.disconnect()
+      this.observer = null
+    },
     sourceChange() {
       if (this.actualSrc === EmptyImageUrl || this.srcset === null) {
         return

@@ -1,4 +1,4 @@
-import { attributes } from '@/core/observer'
+import { mutationObserve } from '@/core/observer'
 import { select } from '@/core/spin-query'
 import { playerReady } from '@/core/utils'
 import { createPlayerModeChangeEvent, PlayerMode } from './events'
@@ -11,29 +11,24 @@ const playerModePolyfill = async () => {
     console.warn('[bpx player polyfill] bpxContainer not found')
     return
   }
-  let lastScreen = PlayerMode.Normal
-  attributes(bpxContainer, () => {
-    const dataScreen = bpxContainer.getAttribute('data-screen') as PlayerMode
-    const prefix = 'player-mode-'
-    const enumList = [
-      PlayerMode.Normal,
-      PlayerMode.WideScreen,
-      PlayerMode.WebFullscreen,
-      PlayerMode.Fullscreen,
-      PlayerMode.Mini,
-    ].map(it => `${prefix}${it}`)
-
-    // clear all class
-    document.body.classList.remove(...enumList)
-
-    // add class
-    if (dataScreen !== PlayerMode.Normal) {
-      document.body.classList.add(`${prefix}${dataScreen}`)
+  const modes = Object.values(PlayerMode)
+  let lastScreen: PlayerMode
+  mutationObserve([bpxContainer], { attributeFilter: ['data-screen'] }, () => {
+    const screen = bpxContainer.getAttribute('data-screen') as PlayerMode
+    if (!modes.includes(screen) || screen === lastScreen) {
+      return
     }
 
-    if (dataScreen !== lastScreen) {
-      window.dispatchEvent(createPlayerModeChangeEvent(dataScreen))
-      lastScreen = dataScreen
+    const previous = lastScreen ?? PlayerMode.Normal
+    lastScreen = screen
+    for (const mode of modes) {
+      document.body.classList.toggle(
+        `player-mode-${mode}`,
+        mode === screen && mode !== PlayerMode.Normal,
+      )
+    }
+    if (screen !== previous) {
+      window.dispatchEvent(createPlayerModeChangeEvent(screen))
     }
   })
 }

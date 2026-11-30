@@ -1,7 +1,7 @@
 // 移除已观看: https://api.bilibili.com/x/v2/history/toview/del  viewed=true&csrf=csrf
 // 清空: https://api.bilibili.com/x/v2/history/toview/clear  csrf=csrf
 
-import { deleteValue, deleteValues } from '@/core/utils'
+import { deleteValue, getUID } from '@/core/utils'
 import { logError } from '@/core/utils/log'
 
 export interface Rights {
@@ -85,40 +85,92 @@ export interface RawWatchlaterItem {
 }
 /** 稍后再看列表 */
 export const watchlaterList: number[] = []
+const cacheDuration = 10_000
+let cachedList: { uid: string; items: RawWatchlaterItem[]; loadedAt: number } | undefined
+let pendingList: { uid: string; request: Promise<RawWatchlaterItem[] | null> } | undefined
+
+const fetchWatchlaterItems = async (): Promise<RawWatchlaterItem[] | null> => {
+  const { getJsonWithCredentials } = await import('@/core/ajax')
+  const response = await getJsonWithCredentials('https://api.bilibili.com/x/v2/history/toview/web')
+  if (response.code !== 0) {
+    logError(new Error(`获取稍后再看列表失败: ${response.message}`))
+    return null
+  }
+
+  return response.data.list ?? []
+}
+
+const syncWatchlaterIds = (items: RawWatchlaterItem[]) => {
+  const ids = new Set(items.map(item => item.aid))
+  const existing = new Set(watchlaterList)
+  const retained = watchlaterList.filter(id => ids.has(id))
+  const added = [...ids].filter(id => !existing.has(id))
+  if (retained.length !== watchlaterList.length || added.length > 0) {
+    watchlaterList.splice(0, watchlaterList.length, ...retained, ...added)
+  }
+}
+
+const requestWatchlaterItems = async (allowCached = false): Promise<RawWatchlaterItem[] | null> => {
+  const uid = getUID()
+  if (!uid) {
+    console.warn('[稍后再看列表] 账号未登录')
+    cachedList = undefined
+    pendingList = undefined
+    syncWatchlaterIds([])
+    return []
+  }
+  if (pendingList?.uid === uid) {
+    return pendingList.request
+  }
+  if (
+    allowCached &&
+    cachedList?.uid === uid &&
+    performance.now() - cachedList.loadedAt < cacheDuration
+  ) {
+    return cachedList.items
+  }
+  const request = fetchWatchlaterItems()
+    .then(items => {
+      if (uid !== getUID() || pendingList?.request !== request) {
+        return requestWatchlaterItems(allowCached)
+      }
+      if (items) {
+        syncWatchlaterIds(items)
+        cachedList = { uid, items, loadedAt: performance.now() }
+      }
+      return items
+    })
+    .finally(() => {
+      if (pendingList?.request === request) {
+        pendingList = undefined
+      }
+    })
+  pendingList = { uid, request }
+  return request
+}
+
 /**
  * 获取稍后再看列表
  * @param raw 是否获取未转换过的数据列表
+ * @param throwOnError 接口报错时抛出异常，以区分失败和空列表
+ * @param allowCached 是否允许复用近期成功获取的列表
  */
 export async function getWatchlaterList(): Promise<number[]>
-export async function getWatchlaterList(raw: true): Promise<RawWatchlaterItem[]>
-export async function getWatchlaterList(raw: false): Promise<number[]>
-export async function getWatchlaterList(raw = false): Promise<number[] | RawWatchlaterItem[]> {
-  const { getUID } = await import('@/core/utils')
-  if (!getUID()) {
-    console.warn('[稍后再看列表] 账号未登录')
+export async function getWatchlaterList(
+  raw: true,
+  throwOnError?: boolean,
+  allowCached?: boolean,
+): Promise<RawWatchlaterItem[]>
+export async function getWatchlaterList(raw: false, throwOnError?: boolean): Promise<number[]>
+export async function getWatchlaterList(raw = false, throwOnError = false, allowCached = false) {
+  const items = await requestWatchlaterItems(allowCached)
+  if (items === null) {
+    if (throwOnError) {
+      throw new Error('获取稍后再看列表失败')
+    }
     return []
   }
-  const api = 'https://api.bilibili.com/x/v2/history/toview/web'
-  const { getJsonWithCredentials } = await import('@/core/ajax')
-  const response = await getJsonWithCredentials(api)
-  if (response.code !== 0) {
-    logError(new Error(`获取稍后再看列表失败: ${response.message}`))
-    return []
-  }
-  if (!response.data.list) {
-    // clear list
-    deleteValues(watchlaterList, () => true)
-    return []
-  }
-  const rawList: RawWatchlaterItem[] = response.data.list
-  // update list
-  deleteValues(watchlaterList, it => !rawList.find(w => w.aid === it))
-  const newItems = rawList.filter(it => !watchlaterList.find(w => w === it.aid))
-  watchlaterList.push(...newItems.map(it => it.aid))
-  if (raw) {
-    return rawList
-  }
-  return rawList.map(item => item.aid)
+  return raw ? items : items.map(item => item.aid)
 }
 
 /**
@@ -149,6 +201,8 @@ export const toggleWatchlater = async (aid: string | number, add?: boolean | und
     logError(new Error(`稍后再看操作失败: ${response.message}`))
     return
   }
+  cachedList = undefined
+  pendingList = undefined
   if (add) {
     if (!watchlaterList.includes(id)) {
       watchlaterList.push(id)
@@ -158,9 +212,8 @@ export const toggleWatchlater = async (aid: string | number, add?: boolean | und
   }
 }
 
-requestIdleCallback(async () => {
-  const { getUID } = await import('@/core/utils')
+requestIdleCallback(() => {
   if (getUID()) {
-    getWatchlaterList()
+    requestWatchlaterItems(true).catch(logError)
   }
 })

@@ -1,5 +1,6 @@
 /** 初始化脚本 */
 export const init = async () => {
+  const startedAt = performance.now()
   window.lodash = _
   Object.defineProperty(window, '_', {
     get() {
@@ -105,4 +106,19 @@ export const init = async () => {
     })
   })
   raiseLifeCycleEvent(LifeCycleEventTypes.End)
+  if (
+    location.hostname === 'www.bilibili.com' &&
+    location.pathname.startsWith('/video/') &&
+    document.documentElement.hasAttribute('data-be-performance-diagnostics')
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('be:performance-sample', {
+        detail: {
+          metric: 'video.startup',
+          duration: performance.now() - startedAt,
+          startedAt: performance.timeOrigin + startedAt,
+        },
+      }),
+    )
+  }
 }

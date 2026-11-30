@@ -105,6 +105,22 @@ export class CustomNavbarItem implements Required<CustomNavbarItemInit> {
     return this.name
   }
   usePopper(container: HTMLElement, popup: HTMLElement) {
-    this.popper = createPopper(container, popup, { placement: 'bottom' })
+    this.destroyPopper()
+    this.popper = createPopper(container, popup, {
+      placement: 'bottom',
+      modifiers: [{ name: 'eventListeners', enabled: false }],
+    })
+  }
+  setPopperTracking(enabled: boolean) {
+    this.popper?.setOptions(options => ({
+      ...options,
+      modifiers: options.modifiers.map(modifier =>
+        modifier.name === 'eventListeners' ? { ...modifier, enabled } : modifier,
+      ),
+    }))
+  }
+  destroyPopper() {
+    this.popper?.destroy()
+    this.popper = null
   }
 }

@@ -109,6 +109,10 @@ const options = defineOptionsMetadata({
     },
     displayName: '搜索栏宽度 (%)',
   },
+  centerSearchBar: {
+    defaultValue: false,
+    displayName: '强制居中搜索框',
+  },
 })
 export const component = defineComponentMetadata({
   name: 'customNavbar',

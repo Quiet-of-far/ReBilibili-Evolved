@@ -32,11 +32,14 @@ export const migrateUpdateSources = (settings: Settings) => {
       delete item.url
     }
   }
+  GM_setValue('components', settings.components)
   if (devRecords) {
     // 已安装的旧版 DevClient 仍会遍历这个对象。
     devOptions.devRecords = {}
+    GM_setValue('userComponents', settings.userComponents)
   }
   settings.featureSourcesMigrated = true
+  GM_setValue('featureSourcesMigrated', true)
 }
 
 export const importSettings = (backup: Partial<Settings>) => {

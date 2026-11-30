@@ -1,7 +1,7 @@
 <template>
   <div class="watchlater-list">
     <div class="header">
-      <div class="watchlater-list-summary">共 {{ filteredCards.length }} 个</div>
+      <div class="watchlater-list-summary">共 {{ filteredItems.length }} 个</div>
       <div class="search">
         <TextBox v-model="search" linear placeholder="搜索"></TextBox>
       </div>
@@ -21,46 +21,59 @@
       </a>
     </div>
     <VLoading v-if="loading"></VLoading>
-    <VEmpty v-else-if="!loading && cards.length === 0"></VEmpty>
-    <transition-group v-else name="cards" tag="div" class="watchlater-list-content">
-      <div v-for="(card, index) of filteredCards" :key="card.aid" class="watchlater-card">
-        <a class="watchlater-cover-container" target="_blank" :href="card.href">
-          <DpiImage
-            class="cover"
-            :src="card.coverUrl"
-            :size="{ width: 130, height: 85 }"
-          ></DpiImage>
-          <div class="floating remove" title="移除" @click.prevent="remove(card.aid, index)">
-            <VIcon icon="mdi-close" :size="16"></VIcon>
-          </div>
-          <div class="floating duration">{{ card.durationText }}</div>
-          <div v-if="card.totalPages > 1" class="floating pages">
-            {{ card.currentPage }}P / {{ card.totalPages }}P
-          </div>
-          <div v-if="card.percent" class="progress" :style="{ width: card.percent * 100 + '%' }" />
-        </a>
-        <a class="title" target="_blank" :href="card.href" :title="card.title">{{ card.title }}</a>
-        <div class="info-row">
-          <div v-if="card.epTitle" class="description">{{ card.epTitle }}</div>
-          <a
-            v-else-if="card.upID"
-            class="up"
-            target="_blank"
-            :href="'https://space.bilibili.com/' + card.upID"
-            :title="card.upName"
-          >
-            <DpiImage class="face" :src="card.upFaceUrl" :size="20"></DpiImage>
-            <div class="name">{{ card.upName }}</div>
+    <VButton v-else-if="loadFailed && !items.length" @click="updateList">加载失败，重试</VButton>
+    <VEmpty v-else-if="!filteredItems.length"></VEmpty>
+    <div
+      v-show="!loading && filteredItems.length"
+      ref="list"
+      class="watchlater-list-content"
+      tabindex="0"
+      aria-label="稍后再看列表"
+      @scroll.passive="onScroll"
+    >
+      <div class="watchlater-list-window" :style="listPadding">
+        <div v-for="card of visibleCards" :key="card.aid" class="watchlater-card">
+          <a class="watchlater-cover-container" target="_blank" :href="card.href">
+            <DpiImage class="cover" :src="card.coverUrl" :size="coverSize"></DpiImage>
+            <div class="floating remove" title="移除" @click.prevent="remove(card.aid)">
+              <VIcon icon="mdi-close" :size="16"></VIcon>
+            </div>
+            <div class="floating duration">{{ card.durationText }}</div>
+            <div v-if="card.totalPages > 1" class="floating pages">
+              {{ card.currentPage }}P / {{ card.totalPages }}P
+            </div>
+            <div
+              v-if="card.percent"
+              class="progress"
+              :style="{ width: card.percent * 100 + '%' }"
+            />
           </a>
-          <div v-if="card.complete" class="viewed">已观看</div>
+          <a class="title" target="_blank" :href="card.href" :title="card.title">{{
+            card.title
+          }}</a>
+          <div class="info-row">
+            <div v-if="card.epTitle" class="description">{{ card.epTitle }}</div>
+            <a
+              v-else-if="card.upID"
+              class="up"
+              target="_blank"
+              :href="'https://space.bilibili.com/' + card.upID"
+              :title="card.upName"
+            >
+              <DpiImage class="face" :src="card.upFaceUrl" :size="20"></DpiImage>
+              <div class="name">{{ card.upName }}</div>
+            </a>
+            <div v-if="card.complete" class="viewed">已观看</div>
+          </div>
         </div>
       </div>
-    </transition-group>
+    </div>
   </div>
 </template>
 <script lang="ts">
 import { getComponentSettings } from '@/core/settings'
 import { formatDuration } from '@/core/utils/formatters'
+import { logError } from '@/core/utils/log'
 import {
   watchlaterList,
   getWatchlaterList,
@@ -68,14 +81,21 @@ import {
   toggleWatchlater,
 } from '@/components/video/watchlater'
 import { VLoading, VEmpty, TextBox, VButton, VIcon, DpiImage } from '@/ui'
+import {
+  beginPerformanceSample,
+  finishPerformanceSample,
+} from '../../../../performance-diagnostics'
 import { popperMixin } from '../mixins'
+import { getWatchlaterWindow } from './virtual-list'
+
+const refreshInterval = 30_000
+const coverSize = { width: 130, height: 85 }
 
 interface WatchlaterCard {
   aid: number
   href: string
   coverUrl: string
   durationText: string
-  duration: number
   complete: boolean
   title: string
   upName: string
@@ -86,6 +106,36 @@ interface WatchlaterCard {
   percent: number
   epTitle?: string
 }
+
+const getTitle = (item: RawWatchlaterItem) => item.bangumi?.season?.title ?? item.title
+
+const toCard = (item: RawWatchlaterItem, redirect: boolean): WatchlaterCard => {
+  const currentPage = item.pages?.find(page => page.cid === item.cid)
+  const duration = currentPage?.duration ?? item.duration
+  const page = currentPage?.page ?? 1
+  const href = redirect
+    ? `https://www.bilibili.com/video/${item.bvid}/${page > 1 ? `?p=${page}` : ''}`
+    : `https://www.bilibili.com/list/watchlater?bvid=${item.bvid}`
+  const percent = Math.round((1000 * item.progress) / duration) / 1000
+  const title = getTitle(item)
+
+  return {
+    aid: item.aid,
+    href,
+    coverUrl: (item.bangumi?.cover ?? item.pic).replace('http:', 'https:'),
+    durationText: formatDuration(duration),
+    complete: item.progress < 0 || percent > 0.95, // 进度过95%算看完, -1值表示100%
+    title,
+    epTitle: item.title === title ? undefined : item.title.slice(title.length).trim(),
+    upName: item.owner.name,
+    upFaceUrl: item.owner.face.replace('http:', 'https:'),
+    upID: item.owner.mid,
+    currentPage: currentPage?.page,
+    totalPages: item.videos,
+    percent,
+  }
+}
+
 export default Vue.extend({
   components: {
     VLoading,
@@ -99,94 +149,114 @@ export default Vue.extend({
   data() {
     const redirect = getComponentSettings('watchlaterRedirect')
     return {
-      watchlaterList,
       loading: true,
-      cards: [],
-      filteredCards: [],
+      refreshing: false,
+      loadFailed: false,
+      lastRefresh: 0,
+      items: Object.freeze([] as RawWatchlaterItem[]),
+      cardsByItem: new WeakMap<RawWatchlaterItem, WatchlaterCard>(),
       search: '',
+      scrollTop: 0,
+      coverSize,
       redirect: redirect.enabled && redirect.options.navbar,
     }
   },
+  computed: {
+    filteredItems(): readonly RawWatchlaterItem[] {
+      const search = this.search.trim().toLowerCase()
+      return search
+        ? this.items.filter(
+            item =>
+              getTitle(item).toLowerCase().includes(search) ||
+              item.owner.name.toLowerCase().includes(search),
+          )
+        : this.items
+    },
+    listWindow() {
+      return getWatchlaterWindow(this.filteredItems.length, this.scrollTop)
+    },
+    visibleCards(): WatchlaterCard[] {
+      return this.filteredItems.slice(this.listWindow.start, this.listWindow.end).map(item => {
+        const existing = this.cardsByItem.get(item)
+        if (existing) {
+          return existing
+        }
+        const card = toCard(item, this.redirect)
+        this.cardsByItem.set(item, card)
+        return card
+      })
+    },
+    listPadding() {
+      return {
+        paddingTop: `${this.listWindow.before}px`,
+        paddingBottom: `${this.listWindow.after}px`,
+      }
+    },
+  },
   watch: {
     search() {
-      this.updateFilteredCards()
+      this.scrollTop = 0
+      const list = this.$refs.list as HTMLElement
+      if (list) {
+        list.scrollTop = 0
+      }
     },
   },
-  async created() {
-    try {
-      await this.updateList()
-    } finally {
-      this.loading = false
-    }
+  created() {
+    this.updateList()
   },
   methods: {
-    toggleWatchlater,
     popupRefresh() {
-      this.updateList()
+      if (performance.now() - this.lastRefresh >= refreshInterval || this.loadFailed) {
+        this.updateList()
+      }
+    },
+    onScroll(event: Event) {
+      const { scrollTop } = event.currentTarget as HTMLElement
+      const nextWindow = getWatchlaterWindow(this.filteredItems.length, scrollTop)
+      if (nextWindow.start !== this.listWindow.start) {
+        this.scrollTop = scrollTop
+      }
     },
     async updateList() {
-      const rawList = await getWatchlaterList(true)
-      if (!rawList) {
-        this.cards = []
+      if (this.refreshing) {
         return
       }
-      const getLink = (item: RawWatchlaterItem) => {
-        if (this.redirect) {
-          return `https://www.bilibili.com/video/${item.bvid}/`
+      this.refreshing = true
+      const requestStart = beginPerformanceSample()
+      let rawList: RawWatchlaterItem[]
+      try {
+        rawList = await getWatchlaterList(true, true, this.loading)
+      } catch {
+        this.loadFailed = true
+        return
+      } finally {
+        finishPerformanceSample('navbar.watchlater.request', requestStart, rawList?.length)
+        this.refreshing = false
+        this.loading = false
+      }
+      this.loadFailed = false
+      this.lastRefresh = performance.now()
+      const renderStart = beginPerformanceSample()
+      const list = this.$refs.list as HTMLElement | undefined
+      this.scrollTop = list?.scrollTop ?? 0
+      // API 快照只会整体替换，避免 Vue 深度观察列表和每条视频的分 P。
+      this.items = Object.freeze([...rawList])
+      if (renderStart !== undefined) {
+        await this.$nextTick()
+        finishPerformanceSample('navbar.watchlater.list_update', renderStart, rawList.length)
+      }
+    },
+    async remove(aid: number) {
+      try {
+        await toggleWatchlater(aid, false)
+        if (!watchlaterList.includes(aid)) {
+          this.items = Object.freeze(this.items.filter(item => item.aid !== aid))
         }
-        return `https://www.bilibili.com/list/watchlater?bvid=${item.bvid}`
-      }
-      const cards = rawList.map(item => {
-        const currentPage = item.pages?.find(p => p.cid === item.cid)
-        const duration = currentPage?.duration ?? item.duration
-        const href = (() => {
-          if (!currentPage || !this.redirect) {
-            return getLink(item)
-          }
-          const { page } = currentPage
-          return page <= 1 ? getLink(item) : `${getLink(item)}?p=${page}`
-        })()
-        const percent = Math.round((1000 * item.progress) / duration) / 1000
-        const title = item.bangumi?.season?.title ?? item.title
-        const epTitle = item.title === title ? undefined : item.title.slice(title.length).trim()
-
-        return {
-          aid: item.aid,
-          href,
-          coverUrl: (item.bangumi?.cover ?? item.pic).replace('http:', 'https:'),
-          durationText: formatDuration(duration),
-          duration,
-          complete: item.progress < 0 || percent > 0.95, // 进度过95%算看完, -1值表示100%
-          title,
-          epTitle,
-          upName: item.owner.name,
-          upFaceUrl: item.owner.face.replace('http:', 'https:'),
-          upID: item.owner.mid,
-          currentPage: currentPage?.page,
-          totalPages: item.videos,
-          percent,
-        } as WatchlaterCard
-      })
-      this.cards = cards
-      if (this.search) {
-        this.updateFilteredCards()
-      } else {
-        this.filteredCards = cards
+      } catch (error) {
+        logError(error)
       }
     },
-    async remove(aid: number, index: number) {
-      this.cards.splice(index, 1)
-      await this.toggleWatchlater(aid)
-    },
-    updateFilteredCards: lodash.debounce(function updateFilteredCards() {
-      const search = this.search.toLowerCase()
-      const cardsList = this.$el.querySelector('.watchlater-list-content') as HTMLElement
-      cardsList.scrollTo(0, 0)
-      this.filteredCards = (this.cards as WatchlaterCard[]).filter(
-        card =>
-          card.title.toLowerCase().includes(search) || card.upName.toLowerCase().includes(search),
-      )
-    }, 100),
   },
 })
 </script>
@@ -261,22 +331,18 @@ export default Vue.extend({
   }
   &-content {
     flex: 1;
+    min-height: 0;
     align-self: stretch;
-    scroll-behavior: smooth;
     position: relative;
+    overflow-anchor: none;
     @include no-scrollbar();
     padding: 0 12px;
     padding-bottom: 12px;
+    > .watchlater-list-window {
+      display: flow-root;
+      transition: none;
+    }
     .watchlater-card {
-      &.cards-enter,
-      &.cards-leave-to {
-        opacity: 0;
-        transform: translateY(-16px) scale(0.9);
-      }
-      &.cards-leave-active {
-        transition: 0.24s cubic-bezier(0.22, 0.61, 0.36, 1);
-        position: absolute;
-      }
       cursor: pointer;
       flex-shrink: 0;
       border-radius: 8px;
@@ -293,12 +359,11 @@ export default Vue.extend({
         'cover title' 2fr
         'cover info' 1fr / 130px 1fr;
       height: 85px;
+      box-sizing: border-box;
+      margin-bottom: 12px;
       body.dark & {
         background-color: var(--be-color-card-bg, #282828);
         color: var(--be-color-text-title, #eee);
-      }
-      &:not(:last-child) {
-        margin-bottom: 12px;
       }
       &:hover .cover {
         transform: scale(1.05);

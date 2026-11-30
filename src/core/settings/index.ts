@@ -12,9 +12,6 @@ export { defaultSettings } from './internal-state'
 const loadedSettings = readSettings(state.internalSettings)
 migrateUpdateSources(loadedSettings)
 state.internalSettings = createProxy(loadedSettings, settingsChangedHandler)
-for (const [key, value] of Object.entries(state.internalSettings)) {
-  GM_setValue(key, value)
-}
 // state.internalSettings.instance = getRandomId(32)
 
 /**

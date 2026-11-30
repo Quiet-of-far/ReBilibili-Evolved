@@ -1,15 +1,26 @@
 <template>
-  <div class="custom-navbar" :class="styles" role="navigation">
+  <div
+    class="custom-navbar"
+    :class="[styles, { 'center-search': centeredSearch }]"
+    role="navigation"
+  >
     <div class="left-pad padding"></div>
     <div class="custom-navbar-items" role="list">
-      <NavbarItem v-for="item of items" :key="item.name" :item="item"></NavbarItem>
+      <div
+        v-for="(group, index) of itemGroups"
+        :key="index"
+        class="custom-navbar-group"
+        role="presentation"
+      >
+        <NavbarItem v-for="item of group" :key="item.name" :item="item"></NavbarItem>
+      </div>
     </div>
     <div class="right-pad padding"></div>
   </div>
 </template>
 
 <script lang="ts">
-import { addComponentListener } from '@/core/settings'
+import { addComponentListener, removeComponentListener } from '@/core/settings'
 import { ascendingSort } from '@/core/utils/sort'
 import { registerAndGetData } from '@/plugins/data'
 import { getBuiltInItems } from './built-in-items'
@@ -43,7 +54,20 @@ export default Vue.extend({
       items: getItems(),
       styles: [],
       height: CustomNavbarItem.navbarOptions.height,
+      centerSearchBar: CustomNavbarItem.navbarOptions.centerSearchBar,
     }
+  },
+  computed: {
+    itemGroups(): CustomNavbarItem[][] {
+      const items = [...this.items].sort(ascendingSort(item => item.order))
+      const search = items.findIndex(item => item.name === 'search')
+      return search === -1
+        ? [items, [], []]
+        : [items.slice(0, search), [items[search]], items.slice(search + 1)]
+    },
+    centeredSearch(): boolean {
+      return this.centerSearchBar && this.itemGroups[1].some(item => !item.hidden)
+    },
   },
   watch: {
     initItems() {
@@ -51,6 +75,7 @@ export default Vue.extend({
     },
   },
   async mounted() {
+    addComponentListener('customNavbar.centerSearchBar', this.updateCenterSearch)
     addComponentListener(
       'customNavbar.height',
       (value: number) => {
@@ -60,7 +85,13 @@ export default Vue.extend({
     )
     await checkTransparentFill(this)
   },
+  beforeDestroy() {
+    removeComponentListener('customNavbar.centerSearchBar', this.updateCenterSearch)
+  },
   methods: {
+    updateCenterSearch(enabled: boolean) {
+      this.centerSearchBar = enabled
+    },
     toggleStyle(value: boolean, style: string) {
       if (value && !this.styles.includes(style)) {
         this.styles.push(style)
@@ -239,6 +270,24 @@ body.fixed-navbar {
     color: inherit;
   }
 
+  .custom-navbar-group {
+    display: contents;
+  }
+
+  &.center-search {
+    .custom-navbar-items {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      flex-shrink: 1;
+    }
+    .custom-navbar-group {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 100%;
+    }
+  }
+
   .padding {
     max-width: var(--navbar-bounds-padding);
     flex: 1 1 0;
@@ -246,7 +295,7 @@ body.fixed-navbar {
     position: relative;
   }
   .padding,
-  .custom-navbar-items > * {
+  .custom-navbar-items .custom-navbar-item {
     &.peek::after {
       content: '';
       position: absolute;

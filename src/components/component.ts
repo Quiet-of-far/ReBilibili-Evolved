@@ -83,17 +83,20 @@ export const importComponent = <ComponentExportType>(
  * @param component 组件信息
  */
 export const loadComponent = async (component: ComponentMetadata) => {
-  const { componentLoadTrace } = await import('@/core/performance/component-trace')
-  const { matchUrlPattern } = await import('@/core/utils')
-  const { coreApis } = await import('@/core/core-apis')
-  await componentLoadTrace(component)
   const load = async () => {
-    loadWidget(component)
-    const data = await component.entry({
+    const { coreApis } = await import('@/core/core-apis')
+    const trace = getGeneralSettings().devMode
+      ? await import('@/core/performance/component-trace')
+      : undefined
+    if (component.widget) {
+      loadWidget(component)
+    }
+    const context = {
       settings: getComponentSettings(component),
       metadata: component,
       coreApis,
-    })
+    }
+    const data = await (trace ? trace.componentLoadTrace(context) : component.entry(context))
     loadedComponents[component.name] = (data as any) || {}
   }
   if (component.reload && component.unload) {
@@ -101,6 +104,7 @@ export const loadComponent = async (component: ComponentMetadata) => {
       if (component.configurable === false) {
         return
       }
+      const { matchUrlPattern } = await import('@/core/utils')
       if (component.urlExclude && component.urlExclude.some(matchUrlPattern)) {
         return
       }

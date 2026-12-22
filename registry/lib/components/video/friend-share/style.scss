@@ -1,0 +1,120 @@
+.video-share-popover {
+  .share-btns {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .be-friend-share-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    height: auto;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 12px;
+  }
+}
+.be-friend-share-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--theme-color, #00aeec);
+  color: white;
+}
+.be-friend-share-dialog {
+  &:not([open]) {
+    display: none;
+  }
+  width: min(420px, 90vw);
+  padding: 20px;
+  border: 1px solid var(--be-color-popup-border, #ccc);
+  border-radius: 12px;
+  background: var(--be-color-popup-bg, #fff);
+  color: var(--be-color-text-content, #222);
+  box-sizing: border-box;
+  &::backdrop {
+    background: #0006;
+  }
+  header,
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h3 {
+    font-size: 16px;
+    margin: 0;
+  }
+  .message {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 12px 0;
+    font-size: 13px;
+  }
+  .timestamp-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0;
+    cursor: pointer;
+  }
+  .friend-list {
+    max-height: 280px;
+    overflow: auto;
+    margin: 12px 0;
+    label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      cursor: pointer;
+      border-radius: 6px;
+      small {
+        margin-inline-start: auto;
+        opacity: 0.65;
+      }
+      &:hover {
+        background: var(--be-color-highlight-bg-hover, #8882);
+      }
+    }
+  }
+  .friend-group-toggle {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 6px;
+    padding: 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+    &:hover {
+      background: var(--be-color-highlight-bg-hover, #8882);
+    }
+  }
+  .status {
+    padding: 16px 0;
+    text-align: center;
+  }
+  footer span {
+    overflow-wrap: anywhere;
+  }
+  body.dark & {
+    background: var(--be-color-popup-bg, #222);
+    color: var(--be-color-text-content, #eee);
+  }
+}
